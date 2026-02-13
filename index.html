@@ -2,28 +2,35 @@
 <html>
 <head>
 <meta charset="UTF-8">
-<title>Trading Signal AI</title>
+<title>AI Momentum Scanner</title>
 <style>
 body { font-family: Arial; background:#111; color:white; text-align:center; }
-input,button { padding:10px; margin:10px; font-size:16px; }
+table { margin:auto; margin-top:20px; border-collapse: collapse; }
+td, th { padding:10px 15px; border:1px solid #333; }
 .buy { color:lime; font-weight:bold; }
 .sell { color:red; font-weight:bold; }
-.hold { color:gray; }
+.best { background:#222; }
 </style>
 </head>
 <body>
 
-<h1>Trading Signal AI (5m EMA Strategy)</h1>
+<h1>AI 5-Stock Momentum Scanner</h1>
+<button onclick="start()">Start Scanner</button>
 
-<input id="symbol" placeholder="Ex: AAPL">
-<button onclick="start()">Start</button>
-
-<div id="result"></div>
+<table id="table">
+<tr>
+<th>Rank</th>
+<th>Stock</th>
+<th>Price</th>
+<th>Score</th>
+<th>Signal</th>
+</tr>
+</table>
 
 <script>
 
 const API_KEY = "QBCYM667F1O7IKGJ";
-let lastSignal = "";
+const STOCKS = ["NVDA","TSLA","AAPL","AMD","MSFT"];
 let intervalId = null;
 
 function EMA(values, period) {
@@ -37,66 +44,107 @@ function EMA(values, period) {
   return arr;
 }
 
-async function fetchSignal(){
-  let symbol = document.getElementById("symbol").value.toUpperCase();
-  if(!symbol) return;
+function RSI(values, period=14){
+  let gains=0, losses=0;
+  for(let i=values.length-period;i<values.length-1;i++){
+    let diff = values[i+1]-values[i];
+    if(diff>0) gains+=diff;
+    else losses-=diff;
+  }
+  let rs = gains/(losses||1);
+  return 100 - (100/(1+rs));
+}
 
+async function fetchStock(symbol){
   let url = `https://www.alphavantage.co/query?function=TIME_SERIES_INTRADAY&symbol=${symbol}&interval=5min&outputsize=compact&apikey=${API_KEY}`;
 
-  try{
-    let res = await fetch(url);
-    let data = await res.json();
+  let res = await fetch(url);
+  let data = await res.json();
 
-    if(!data["Time Series (5min)"]){
-      document.getElementById("result").innerHTML="API limit reached or invalid symbol.";
-      return;
-    }
+  if(!data["Time Series (5min)"]) return null;
 
-    let series = data["Time Series (5min)"];
-    let closes = Object.values(series)
-      .map(x=>parseFloat(x["4. close"]))
-      .reverse();
+  let series = data["Time Series (5min)"];
+  let closes = Object.values(series)
+    .map(x=>parseFloat(x["4. close"]))
+    .reverse();
 
-    if(closes.length < 30){
-      document.getElementById("result").innerHTML="Not enough data yet.";
-      return;
-    }
+  if(closes.length < 30) return null;
 
-    let ema9 = EMA(closes,9);
-    let ema21 = EMA(closes,21);
+  let ema9 = EMA(closes,9);
+  let ema21 = EMA(closes,21);
+  let rsi = RSI(closes);
 
-    let last = closes.length-1;
-    let signal = "HOLD";
+  let last = closes.length-1;
 
-    if(ema9[last] > ema21[last]) signal = "BUY";
-    if(ema9[last] < ema21[last]) signal = "SELL";
+  let score = 0;
 
-    document.getElementById("result").innerHTML = `
-      <h2>${symbol}</h2>
-      Price: ${closes[last].toFixed(2)}<br><br>
-      Signal: <span class="${signal.toLowerCase()}">${signal}</span>
-    `;
+  if(ema9[last] > ema21[last]) score++;
+  if(rsi > 55) score++;
+  if(closes[last] > closes[last-1]) score++;
+  if((closes[last]-closes[last-3])>0) score++;
 
-    if(signal !== lastSignal && signal !== "HOLD"){
-      sendNotification(`${symbol} ${signal} @ ${closes[last].toFixed(2)}`);
-      lastSignal = signal;
-    }
+  let signal = "HOLD";
+  if(score >=3) signal="BUY";
+  if(score <=1) signal="SELL";
 
-  }catch(e){
-    document.getElementById("result").innerHTML="Error fetching data.";
+  return {
+    symbol,
+    price: closes[last].toFixed(2),
+    score,
+    signal
+  };
+}
+
+async function scan(){
+  let results = [];
+
+  for(let s of STOCKS){
+    let stock = await fetchStock(s);
+    if(stock) results.push(stock);
+    await new Promise(r=>setTimeout(r,12000)); 
+    // Alpha Vantage limit (5 per min)
+  }
+
+  results.sort((a,b)=>b.score-a.score);
+
+  let table = document.getElementById("table");
+  table.innerHTML = `
+<tr>
+<th>Rank</th>
+<th>Stock</th>
+<th>Price</th>
+<th>Score</th>
+<th>Signal</th>
+</tr>`;
+
+  results.forEach((r,i)=>{
+    table.innerHTML += `
+<tr class="${i===0?'best':''}">
+<td>${i+1}</td>
+<td>${r.symbol}</td>
+<td>${r.price}</td>
+<td>${r.score}/4</td>
+<td class="${r.signal==='BUY'?'buy':r.signal==='SELL'?'sell':''}">
+${r.signal}
+</td>
+</tr>`;
+  });
+
+  if(results[0] && results[0].signal==="BUY"){
+    sendNotification("Best stock now: "+results[0].symbol);
   }
 }
 
 function start(){
   Notification.requestPermission();
-  fetchSignal();
+  scan();
   if(intervalId) clearInterval(intervalId);
-  intervalId = setInterval(fetchSignal, 300000); // 5 minuter
+  intervalId = setInterval(scan, 300000);
 }
 
-function sendNotification(message){
+function sendNotification(msg){
   if(Notification.permission==="granted"){
-    new Notification("Trading Signal", { body: message });
+    new Notification("Momentum Alert",{body:msg});
   }
 }
 
