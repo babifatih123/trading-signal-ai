@@ -6,20 +6,25 @@
 <style>
 body { font-family: Arial; background:#111; color:white; text-align:center; }
 input,button { padding:10px; margin:10px; font-size:16px; }
-.buy { color:lime; }
-.sell { color:red; }
+.buy { color:lime; font-weight:bold; }
+.sell { color:red; font-weight:bold; }
+.hold { color:gray; }
 </style>
 </head>
 <body>
 
-<h1>Trading Signal AI</h1>
+<h1>Trading Signal AI (5m EMA Strategy)</h1>
 
 <input id="symbol" placeholder="Ex: AAPL">
-<button onclick="getSignal()">Get Signal</button>
+<button onclick="start()">Start</button>
 
 <div id="result"></div>
 
 <script>
+
+const API_KEY = "QBCYM667F1O7IKGJ";
+let lastSignal = "";
+let intervalId = null;
 
 function EMA(values, period) {
   let k = 2/(period+1);
@@ -32,18 +37,30 @@ function EMA(values, period) {
   return arr;
 }
 
-async function getSignal(){
+async function fetchSignal(){
   let symbol = document.getElementById("symbol").value.toUpperCase();
   if(!symbol) return;
 
-  let proxy = "https://api.allorigins.win/raw?url=";
-  let yahoo = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=5m&range=1d`;
+  let url = `https://www.alphavantage.co/query?function=TIME_SERIES_INTRADAY&symbol=${symbol}&interval=5min&outputsize=compact&apikey=${API_KEY}`;
 
   try{
-    let res = await fetch(proxy + encodeURIComponent(yahoo));
+    let res = await fetch(url);
     let data = await res.json();
 
-    let closes = data.chart.result[0].indicators.quote[0].close.filter(x=>x);
+    if(!data["Time Series (5min)"]){
+      document.getElementById("result").innerHTML="API limit reached or invalid symbol.";
+      return;
+    }
+
+    let series = data["Time Series (5min)"];
+    let closes = Object.values(series)
+      .map(x=>parseFloat(x["4. close"]))
+      .reverse();
+
+    if(closes.length < 30){
+      document.getElementById("result").innerHTML="Not enough data yet.";
+      return;
+    }
 
     let ema9 = EMA(closes,9);
     let ema21 = EMA(closes,21);
@@ -54,23 +71,34 @@ async function getSignal(){
     if(ema9[last] > ema21[last]) signal = "BUY";
     if(ema9[last] < ema21[last]) signal = "SELL";
 
-    let resultDiv = document.getElementById("result");
-    resultDiv.innerHTML = `
+    document.getElementById("result").innerHTML = `
       <h2>${symbol}</h2>
-      Price: ${closes[last]}<br>
-      Signal: <span class="${signal=='BUY'?'buy':signal=='SELL'?'sell':''}">${signal}</span>
+      Price: ${closes[last].toFixed(2)}<br><br>
+      Signal: <span class="${signal.toLowerCase()}">${signal}</span>
     `;
 
-    if(Notification.permission==="granted" && signal!=="HOLD"){
-      new Notification(symbol+" "+signal);
+    if(signal !== lastSignal && signal !== "HOLD"){
+      sendNotification(`${symbol} ${signal} @ ${closes[last].toFixed(2)}`);
+      lastSignal = signal;
     }
 
   }catch(e){
-    document.getElementById("result").innerHTML="Error fetching data";
+    document.getElementById("result").innerHTML="Error fetching data.";
   }
 }
 
-Notification.requestPermission();
+function start(){
+  Notification.requestPermission();
+  fetchSignal();
+  if(intervalId) clearInterval(intervalId);
+  intervalId = setInterval(fetchSignal, 300000); // 5 minuter
+}
+
+function sendNotification(message){
+  if(Notification.permission==="granted"){
+    new Notification("Trading Signal", { body: message });
+  }
+}
 
 </script>
 
