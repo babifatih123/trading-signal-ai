@@ -1,38 +1,40 @@
 <!DOCTYPE html>
-<html>
+<html lang="sv">
 <head>
 <meta charset="UTF-8">
-<title>AI Momentum Scanner</title>
+<title>5-Stock Live Scanner</title>
 <style>
 body { font-family: Arial; background:#111; color:white; text-align:center; }
-table { margin:auto; margin-top:20px; border-collapse: collapse; }
+table { margin:auto; margin-top:20px; border-collapse: collapse; width:80%; }
 td, th { padding:10px 15px; border:1px solid #333; }
 .buy { color:lime; font-weight:bold; }
 .sell { color:red; font-weight:bold; }
+.hold { color:gray; }
 .best { background:#222; }
 </style>
 </head>
 <body>
 
-<h1>AI 5-Stock Momentum Scanner</h1>
-<button onclick="start()">Start Scanner</button>
+<h1>5-Stock Live Scanner</h1>
+<button onclick="startScanner()">Start Scanner</button>
 
-<table id="table">
+<table id="stockTable">
 <tr>
 <th>Rank</th>
-<th>Stock</th>
-<th>Price</th>
-<th>Score</th>
+<th>Aktie</th>
+<th>Pris</th>
+<th>EMA9/21</th>
+<th>RSI</th>
 <th>Signal</th>
 </tr>
 </table>
 
 <script>
-
-const API_KEY = "QBCYM667F1O7IKGJ";
-const STOCKS = ["NVDA","TSLA","AAPL","AMD","MSFT"];
+const API_KEY = "QBCYM667F1O7IKGJ";  // Din API-nyckel
+const STOCKS = ["AAPL","TSLA","NVDA","MSFT","AMD"];
 let intervalId = null;
 
+// EMA-funktion
 function EMA(values, period) {
   let k = 2/(period+1);
   let ema = values[0];
@@ -44,6 +46,7 @@ function EMA(values, period) {
   return arr;
 }
 
+// RSI-funktion
 function RSI(values, period=14){
   let gains=0, losses=0;
   for(let i=values.length-period;i<values.length-1;i++){
@@ -55,65 +58,58 @@ function RSI(values, period=14){
   return 100 - (100/(1+rs));
 }
 
+// Hämta aktie-data och beräkna signal
 async function fetchStock(symbol){
   let url = `https://www.alphavantage.co/query?function=TIME_SERIES_INTRADAY&symbol=${symbol}&interval=5min&outputsize=compact&apikey=${API_KEY}`;
-
   let res = await fetch(url);
   let data = await res.json();
 
   if(!data["Time Series (5min)"]) return null;
 
   let series = data["Time Series (5min)"];
-  let closes = Object.values(series)
-    .map(x=>parseFloat(x["4. close"]))
-    .reverse();
+  let closes = Object.values(series).map(x=>parseFloat(x["4. close"])).reverse();
 
-  if(closes.length < 30) return null;
+  if(closes.length<30) return null;
 
   let ema9 = EMA(closes,9);
   let ema21 = EMA(closes,21);
   let rsi = RSI(closes);
 
   let last = closes.length-1;
-
-  let score = 0;
-
-  if(ema9[last] > ema21[last]) score++;
-  if(rsi > 55) score++;
-  if(closes[last] > closes[last-1]) score++;
-  if((closes[last]-closes[last-3])>0) score++;
-
   let signal = "HOLD";
-  if(score >=3) signal="BUY";
-  if(score <=1) signal="SELL";
+  if(ema9[last]>ema21[last] && rsi>55) signal="BUY";
+  if(ema9[last]<ema21[last] && rsi<45) signal="SELL";
 
   return {
     symbol,
     price: closes[last].toFixed(2),
-    score,
+    emaTrend: (ema9[last]>ema21[last] ? "Up" : "Down"),
+    rsi: rsi.toFixed(1),
     signal
   };
 }
 
-async function scan(){
+// Skannar alla aktier
+async function scanStocks(){
   let results = [];
 
   for(let s of STOCKS){
     let stock = await fetchStock(s);
     if(stock) results.push(stock);
-    await new Promise(r=>setTimeout(r,12000)); 
-    // Alpha Vantage limit (5 per min)
+    await new Promise(r=>setTimeout(r,12000)); // API-limit 5 per min
   }
 
-  results.sort((a,b)=>b.score-a.score);
+  // Rankning efter signal (BUY först)
+  results.sort((a,b)=>b.signal==="BUY"?1:-1);
 
-  let table = document.getElementById("table");
+  let table = document.getElementById("stockTable");
   table.innerHTML = `
 <tr>
 <th>Rank</th>
-<th>Stock</th>
-<th>Price</th>
-<th>Score</th>
+<th>Aktie</th>
+<th>Pris</th>
+<th>EMA9/21</th>
+<th>RSI</th>
 <th>Signal</th>
 </tr>`;
 
@@ -123,31 +119,32 @@ async function scan(){
 <td>${i+1}</td>
 <td>${r.symbol}</td>
 <td>${r.price}</td>
-<td>${r.score}/4</td>
-<td class="${r.signal==='BUY'?'buy':r.signal==='SELL'?'sell':''}">
-${r.signal}
-</td>
+<td>${r.emaTrend}</td>
+<td>${r.rsi}</td>
+<td class="${r.signal.toLowerCase()}">${r.signal}</td>
 </tr>`;
   });
 
+  // Skicka notis för bästa aktien
   if(results[0] && results[0].signal==="BUY"){
-    sendNotification("Best stock now: "+results[0].symbol);
+    sendNotification("Bästa aktien nu: "+results[0].symbol+" @ "+results[0].price);
   }
 }
 
-function start(){
+// Starta scanner
+function startScanner(){
   Notification.requestPermission();
-  scan();
+  scanStocks();
   if(intervalId) clearInterval(intervalId);
-  intervalId = setInterval(scan, 300000);
+  intervalId = setInterval(scanStocks, 300000); // var 5:e minut
 }
 
+// Notiser
 function sendNotification(msg){
   if(Notification.permission==="granted"){
     new Notification("Momentum Alert",{body:msg});
   }
 }
-
 </script>
 
 </body>
