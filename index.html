@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Trading Signal AI</title>
+<style>
+body { font-family: Arial; background:#111; color:white; text-align:center; }
+input,button { padding:10px; margin:10px; font-size:16px; }
+.buy { color:lime; }
+.sell { color:red; }
+</style>
+</head>
+<body>
+
+<h1>Trading Signal AI</h1>
+
+<input id="symbol" placeholder="Ex: AAPL">
+<button onclick="getSignal()">Get Signal</button>
+
+<div id="result"></div>
+
+<script>
+
+function EMA(values, period) {
+  let k = 2/(period+1);
+  let ema = values[0];
+  let arr = [];
+  for(let v of values){
+    ema = v*k + ema*(1-k);
+    arr.push(ema);
+  }
+  return arr;
+}
+
+async function getSignal(){
+  let symbol = document.getElementById("symbol").value.toUpperCase();
+  if(!symbol) return;
+
+  let proxy = "https://api.allorigins.win/raw?url=";
+  let yahoo = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=5m&range=1d`;
+
+  try{
+    let res = await fetch(proxy + encodeURIComponent(yahoo));
+    let data = await res.json();
+
+    let closes = data.chart.result[0].indicators.quote[0].close.filter(x=>x);
+
+    let ema9 = EMA(closes,9);
+    let ema21 = EMA(closes,21);
+
+    let last = closes.length-1;
+    let signal = "HOLD";
+
+    if(ema9[last] > ema21[last]) signal = "BUY";
+    if(ema9[last] < ema21[last]) signal = "SELL";
+
+    let resultDiv = document.getElementById("result");
+    resultDiv.innerHTML = `
+      <h2>${symbol}</h2>
+      Price: ${closes[last]}<br>
+      Signal: <span class="${signal=='BUY'?'buy':signal=='SELL'?'sell':''}">${signal}</span>
+    `;
+
+    if(Notification.permission==="granted" && signal!=="HOLD"){
+      new Notification(symbol+" "+signal);
+    }
+
+  }catch(e){
+    document.getElementById("result").innerHTML="Error fetching data";
+  }
+}
+
+Notification.requestPermission();
+
+</script>
+
+</body>
+</html>
